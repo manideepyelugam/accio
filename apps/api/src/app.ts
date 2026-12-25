@@ -1,12 +1,18 @@
 import cors from "cors";
 import express, { type Express, type NextFunction, type Request, type Response } from "express";
+import { AiService } from "./ai/aiService.js";
+import { GeminiClient, type LlmClient } from "./ai/llmClient.js";
 import type { AppConfig } from "./config.js";
 import type { Store } from "./db/index.js";
 import { MatchEventBus } from "./events.js";
+import { createAiRouter } from "./routes/ai.js";
 import { createAuthRouter } from "./routes/auth.js";
+import { createChatRouter } from "./routes/chat.js";
 import { createMatchesRouter } from "./routes/matches.js";
+import { createPredictionsRouter } from "./routes/predictions.js";
 import { createSimulateRouter } from "./routes/simulate.js";
 import { MatchService } from "./services/matchService.js";
+import { PredictionService } from "./services/predictionService.js";
 import { BallSimulator } from "./simulator/ballSimulator.js";
 
 export interface AppDependencies {
@@ -14,6 +20,7 @@ export interface AppDependencies {
   store: Store;
   eventBus?: MatchEventBus;
   simulator?: BallSimulator;
+  llmClient?: LlmClient;
 }
 
 export function createApp(deps: AppDependencies): {
@@ -21,11 +28,20 @@ export function createApp(deps: AppDependencies): {
   eventBus: MatchEventBus;
   simulator: BallSimulator;
   matchService: MatchService;
+  predictionService: PredictionService;
+  aiService: AiService;
 } {
   const { config, store } = deps;
   const eventBus = deps.eventBus ?? new MatchEventBus();
   const simulator = deps.simulator ?? new BallSimulator(store, eventBus);
   const matchService = new MatchService(store);
+  const predictionService = new PredictionService(store, eventBus);
+  const llmClient =
+    deps.llmClient ?? new GeminiClient(config.GEMINI_API_KEY, config.GEMINI_MODEL);
+  const aiService = new AiService(store, eventBus, llmClient);
+
+  predictionService.attachScoringListener();
+  aiService.attachLiveListeners();
 
   const app = express();
   app.use(
@@ -54,6 +70,35 @@ export function createApp(deps: AppDependencies): {
 
   app.use(
     "/api/matches",
+    createPredictionsRouter({
+      store,
+      predictionService,
+      jwtSecret: config.JWT_SECRET,
+    })
+  );
+
+  app.use(
+    "/api/matches",
+    createChatRouter({
+      store,
+      eventBus,
+      aiService,
+      jwtSecret: config.JWT_SECRET,
+      rateLimitMax: config.CHAT_RATE_LIMIT_MAX,
+      rateLimitWindowMs: config.CHAT_RATE_LIMIT_WINDOW_MS,
+    })
+  );
+
+  app.use(
+    "/api/matches",
+    createAiRouter({
+      store,
+      aiService,
+    })
+  );
+
+  app.use(
+    "/api/matches",
     createSimulateRouter({
       store,
       simulator,
@@ -71,5 +116,5 @@ export function createApp(deps: AppDependencies): {
     res.status(500).json({ error: "Internal server error" });
   });
 
-  return { app, eventBus, simulator, matchService };
+  return { app, eventBus, simulator, matchService, predictionService, aiService };
 }

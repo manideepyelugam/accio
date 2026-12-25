@@ -24,6 +24,10 @@ const EnvSchema = z.object({
     .transform((v) => v !== "false"),
   SIMULATOR_INTERVAL_MS: z.coerce.number().int().min(100).max(3000).default(2500),
   DEMO_OVERS_LIMIT: z.coerce.number().int().min(1).max(20).default(5),
+  CHAT_RATE_LIMIT_MAX: z.coerce.number().int().min(1).max(100).default(5),
+  CHAT_RATE_LIMIT_WINDOW_MS: z.coerce.number().int().min(1000).max(60000).default(10000),
+  GEMINI_API_KEY: z.string().optional(),
+  GEMINI_MODEL: z.string().default("gemini-2.0-flash"),
 });
 
 export type AppConfig = z.infer<typeof EnvSchema> & {

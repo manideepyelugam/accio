@@ -133,9 +133,77 @@ export interface PongWsMessage {
   ts: number;
 }
 
+export type PredictionBucket = "0-5" | "6-10" | "11+";
+
+export interface Prediction {
+  id: string;
+  matchId: string;
+  userId: string;
+  innings: number;
+  overNumber: number;
+  bucket: PredictionBucket;
+  pointsAwarded: number | null;
+  createdAt: string;
+}
+
+export interface LeaderboardEntry {
+  rank: number;
+  userId: string;
+  userName: string;
+  points: number;
+  correctPredictions: number;
+  adjacentPredictions: number;
+  totalPredictions: number;
+}
+
+export interface ChatMessage {
+  id: string;
+  matchId: string;
+  userId: string;
+  userName: string;
+  text: string;
+  createdAt: string;
+}
+
+export interface InningsSummary {
+  matchId: string;
+  innings: number;
+  highlights: string[];
+  generatedAt: string;
+}
+
+export interface CommentaryWsMessage {
+  type: "commentary";
+  seq: number;
+  matchId: string;
+  commentary: string;
+}
+
+export interface ChatWsMessage {
+  type: "chat";
+  matchId: string;
+  message: ChatMessage;
+}
+
+export interface LeaderboardWsMessage {
+  type: "leaderboard";
+  matchId: string;
+  innings: number;
+  over: number;
+  leaderboard: LeaderboardEntry[];
+}
+
+export interface InningsSummaryWsMessage {
+  type: "innings_summary";
+  matchId: string;
+  summary: InningsSummary;
+}
+
 export type WsServerMessage =
   | BallWsMessage
   | MatchResetWsMessage
+  | CommentaryWsMessage
+  | ChatWsMessage
+  | LeaderboardWsMessage
+  | InningsSummaryWsMessage
   | PongWsMessage;
-
-export type PredictionBucket = "0-5" | "6-10" | "11+";

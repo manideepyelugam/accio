@@ -2,10 +2,25 @@ import fs from "node:fs/promises";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
 import pg from "pg";
-import type { Ball, ExtraType, Match, MatchStatus, UserRole, WicketKind } from "@krikbuzz/shared";
+import type {
+  Ball,
+  ChatMessage,
+  ExtraType,
+  InningsSummary,
+  LeaderboardEntry,
+  Match,
+  MatchStatus,
+  Prediction,
+  PredictionBucket,
+  UserRole,
+  WicketKind,
+} from "@krikbuzz/shared";
 import {
   DuplicateEmailError,
+  DuplicatePredictionError,
   type AppendBallInput,
+  type CreateChatMessageInput,
+  type CreatePredictionInput,
   type CreateUserInput,
   type Store,
   type UpsertMatchInput,
@@ -305,6 +320,7 @@ export class PostgresStore implements Store {
     try {
       await client.query("BEGIN");
       await client.query(`DELETE FROM balls WHERE match_id = $1`, [matchId]);
+      await client.query(`DELETE FROM innings_summaries WHERE match_id = $1`, [matchId]);
       const res = await client.query<MatchRow>(
         `UPDATE matches
          SET next_seq = 1,
@@ -327,5 +343,250 @@ export class PostgresStore implements Store {
     } finally {
       client.release();
     }
+  }
+
+  async updateBallCommentary(
+    matchId: string,
+    seq: number,
+    commentary: string
+  ): Promise<Ball | null> {
+    const res = await this.pool.query<BallRow>(
+      `UPDATE balls SET commentary = $3 WHERE match_id = $1 AND seq = $2 RETURNING *`,
+      [matchId, seq, commentary]
+    );
+    return res.rows[0] ? mapBall(res.rows[0]) : null;
+  }
+
+  async createPrediction(input: CreatePredictionInput): Promise<Prediction> {
+    try {
+      const res = await this.pool.query<{
+        id: string;
+        match_id: string;
+        user_id: string;
+        innings: number;
+        over_number: number;
+        bucket: PredictionBucket;
+        points_awarded: number | null;
+        created_at: Date;
+      }>(
+        `INSERT INTO predictions (id, match_id, user_id, innings, over_number, bucket)
+         VALUES ($1, $2, $3, $4, $5, $6)
+         RETURNING *`,
+        [input.id, input.matchId, input.userId, input.innings, input.overNumber, input.bucket]
+      );
+      const r = res.rows[0];
+      return {
+        id: r.id,
+        matchId: r.match_id,
+        userId: r.user_id,
+        innings: r.innings,
+        overNumber: r.over_number,
+        bucket: r.bucket,
+        pointsAwarded: r.points_awarded,
+        createdAt: r.created_at.toISOString(),
+      };
+    } catch (err) {
+      if ((err as { code?: string }).code === "23505") {
+        throw new DuplicatePredictionError();
+      }
+      throw err;
+    }
+  }
+
+  async getUnscoredPredictionsForOver(
+    matchId: string,
+    innings: number,
+    overNumber: number
+  ): Promise<Prediction[]> {
+    const res = await this.pool.query<{
+      id: string;
+      match_id: string;
+      user_id: string;
+      innings: number;
+      over_number: number;
+      bucket: PredictionBucket;
+      points_awarded: number | null;
+      created_at: Date;
+    }>(
+      `SELECT * FROM predictions
+       WHERE match_id = $1 AND innings = $2 AND over_number = $3 AND points_awarded IS NULL`,
+      [matchId, innings, overNumber]
+    );
+    return res.rows.map((r) => ({
+      id: r.id,
+      matchId: r.match_id,
+      userId: r.user_id,
+      innings: r.innings,
+      overNumber: r.over_number,
+      bucket: r.bucket,
+      pointsAwarded: r.points_awarded,
+      createdAt: r.created_at.toISOString(),
+    }));
+  }
+
+  async getPredictionsByUser(
+    matchId: string,
+    userId: string
+  ): Promise<Prediction[]> {
+    const res = await this.pool.query<{
+      id: string;
+      match_id: string;
+      user_id: string;
+      innings: number;
+      over_number: number;
+      bucket: PredictionBucket;
+      points_awarded: number | null;
+      created_at: Date;
+    }>(
+      `SELECT * FROM predictions WHERE match_id = $1 AND user_id = $2 ORDER BY innings ASC, over_number ASC`,
+      [matchId, userId]
+    );
+    return res.rows.map((r) => ({
+      id: r.id,
+      matchId: r.match_id,
+      userId: r.user_id,
+      innings: r.innings,
+      overNumber: r.over_number,
+      bucket: r.bucket,
+      pointsAwarded: r.points_awarded,
+      createdAt: r.created_at.toISOString(),
+    }));
+  }
+
+  async setPredictionPoints(predictionId: string, points: number): Promise<void> {
+    await this.pool.query(
+      `UPDATE predictions SET points_awarded = $2 WHERE id = $1`,
+      [predictionId, points]
+    );
+  }
+
+  async getLeaderboard(matchId: string): Promise<LeaderboardEntry[]> {
+    const res = await this.pool.query<{
+      user_id: string;
+      user_name: string;
+      points: string;
+      correct_predictions: string;
+      adjacent_predictions: string;
+      total_predictions: string;
+    }>(
+      `SELECT
+         p.user_id,
+         u.name AS user_name,
+         COALESCE(SUM(p.points_awarded), 0) AS points,
+         COUNT(*) FILTER (WHERE p.points_awarded = 10) AS correct_predictions,
+         COUNT(*) FILTER (WHERE p.points_awarded = 3) AS adjacent_predictions,
+         COUNT(*) AS total_predictions
+       FROM predictions p
+       JOIN users u ON u.id = p.user_id
+       WHERE p.match_id = $1
+       GROUP BY p.user_id, u.name
+       ORDER BY points DESC, correct_predictions DESC, user_name ASC`,
+      [matchId]
+    );
+    return res.rows.map((r, idx) => ({
+      rank: idx + 1,
+      userId: r.user_id,
+      userName: r.user_name,
+      points: Number(r.points),
+      correctPredictions: Number(r.correct_predictions),
+      adjacentPredictions: Number(r.adjacent_predictions),
+      totalPredictions: Number(r.total_predictions),
+    }));
+  }
+
+  async createChatMessage(input: CreateChatMessageInput): Promise<ChatMessage> {
+    const res = await this.pool.query<{
+      id: string;
+      match_id: string;
+      user_id: string;
+      user_name: string;
+      text: string;
+      created_at: Date;
+    }>(
+      `INSERT INTO chat_messages (id, match_id, user_id, user_name, text)
+       VALUES ($1, $2, $3, $4, $5)
+       RETURNING *`,
+      [input.id, input.matchId, input.userId, input.userName, input.text]
+    );
+    const r = res.rows[0];
+    return {
+      id: r.id,
+      matchId: r.match_id,
+      userId: r.user_id,
+      userName: r.user_name,
+      text: r.text,
+      createdAt: r.created_at.toISOString(),
+    };
+  }
+
+  async listChatMessages(matchId: string, limit = 50): Promise<ChatMessage[]> {
+    const safeLimit = Math.max(1, Math.min(200, limit));
+    const res = await this.pool.query<{
+      id: string;
+      match_id: string;
+      user_id: string;
+      user_name: string;
+      text: string;
+      created_at: Date;
+    }>(
+      `SELECT * FROM (
+         SELECT * FROM chat_messages
+         WHERE match_id = $1
+         ORDER BY created_at DESC
+         LIMIT $2
+       ) sub
+       ORDER BY created_at ASC`,
+      [matchId, safeLimit]
+    );
+    return res.rows.map((r) => ({
+      id: r.id,
+      matchId: r.match_id,
+      userId: r.user_id,
+      userName: r.user_name,
+      text: r.text,
+      createdAt: r.created_at.toISOString(),
+    }));
+  }
+
+  async saveInningsSummary(summary: InningsSummary): Promise<InningsSummary> {
+    const res = await this.pool.query<{
+      match_id: string;
+      innings: number;
+      highlights: string[];
+      generated_at: Date;
+    }>(
+      `INSERT INTO innings_summaries (match_id, innings, highlights, generated_at)
+       VALUES ($1, $2, $3::jsonb, $4)
+       ON CONFLICT (match_id, innings) DO UPDATE SET
+         highlights = EXCLUDED.highlights,
+         generated_at = EXCLUDED.generated_at
+       RETURNING *`,
+      [summary.matchId, summary.innings, JSON.stringify(summary.highlights), summary.generatedAt]
+    );
+    const r = res.rows[0];
+    return {
+      matchId: r.match_id,
+      innings: r.innings,
+      highlights: r.highlights,
+      generatedAt: r.generated_at.toISOString(),
+    };
+  }
+
+  async getInningsSummaries(matchId: string): Promise<InningsSummary[]> {
+    const res = await this.pool.query<{
+      match_id: string;
+      innings: number;
+      highlights: string[];
+      generated_at: Date;
+    }>(
+      `SELECT * FROM innings_summaries WHERE match_id = $1 ORDER BY innings ASC`,
+      [matchId]
+    );
+    return res.rows.map((r) => ({
+      matchId: r.match_id,
+      innings: r.innings,
+      highlights: r.highlights,
+      generatedAt: r.generated_at.toISOString(),
+    }));
   }
 }

@@ -1,7 +1,17 @@
-import type { Ball, Match } from "@krikbuzz/shared";
+import type {
+  Ball,
+  ChatMessage,
+  InningsSummary,
+  LeaderboardEntry,
+  Match,
+  Prediction,
+} from "@krikbuzz/shared";
 import {
   DuplicateEmailError,
+  DuplicatePredictionError,
   type AppendBallInput,
+  type CreateChatMessageInput,
+  type CreatePredictionInput,
   type CreateUserInput,
   type Store,
   type UpsertMatchInput,
@@ -14,6 +24,9 @@ export class MemoryStore implements Store {
   private matchesById = new Map<string, Match>();
   private nextSeqByMatch = new Map<string, number>();
   private ballsByMatch = new Map<string, Ball[]>();
+  private predictionsByMatch = new Map<string, Prediction[]>();
+  private chatByMatch = new Map<string, ChatMessage[]>();
+  private summariesByMatch = new Map<string, Map<number, InningsSummary>>();
 
   async init(): Promise<void> {
     // No external setup needed
@@ -152,6 +165,15 @@ export class MemoryStore implements Store {
     }
     this.ballsByMatch.set(matchId, []);
     this.nextSeqByMatch.set(matchId, 1);
+    this.summariesByMatch.delete(matchId);
+    // Clear unscored predictions for the old loop so fans can predict again in the new demo loop
+    const preds = this.predictionsByMatch.get(matchId);
+    if (preds) {
+      this.predictionsByMatch.set(
+        matchId,
+        preds.filter((p) => p.pointsAwarded !== null)
+      );
+    }
     const updated: Match = {
       ...match,
       currentInnings: 1,
@@ -161,5 +183,176 @@ export class MemoryStore implements Store {
     };
     this.matchesById.set(matchId, updated);
     return { ...updated };
+  }
+
+  async updateBallCommentary(
+    matchId: string,
+    seq: number,
+    commentary: string
+  ): Promise<Ball | null> {
+    const list = this.ballsByMatch.get(matchId);
+    if (!list) return null;
+    const ball = list.find((b) => b.seq === seq);
+    if (!ball) return null;
+    ball.commentary = commentary;
+    return { ...ball };
+  }
+
+  async createPrediction(input: CreatePredictionInput): Promise<Prediction> {
+    if (!this.matchesById.has(input.matchId)) {
+      throw new Error(`Match not found: ${input.matchId}`);
+    }
+    const list = this.predictionsByMatch.get(input.matchId) ?? [];
+    const exists = list.some(
+      (p) =>
+        p.userId === input.userId &&
+        p.innings === input.innings &&
+        p.overNumber === input.overNumber &&
+        p.pointsAwarded === null
+    );
+    // Check uniqueness across all predictions in the current active set too
+    const exactExists = list.some(
+      (p) =>
+        p.userId === input.userId &&
+        p.innings === input.innings &&
+        p.overNumber === input.overNumber
+    );
+    if (exists || exactExists) {
+      throw new DuplicatePredictionError();
+    }
+
+    const prediction: Prediction = {
+      id: input.id,
+      matchId: input.matchId,
+      userId: input.userId,
+      innings: input.innings,
+      overNumber: input.overNumber,
+      bucket: input.bucket,
+      pointsAwarded: null,
+      createdAt: new Date().toISOString(),
+    };
+    list.push(prediction);
+    this.predictionsByMatch.set(input.matchId, list);
+    return { ...prediction };
+  }
+
+  async getUnscoredPredictionsForOver(
+    matchId: string,
+    innings: number,
+    overNumber: number
+  ): Promise<Prediction[]> {
+    const list = this.predictionsByMatch.get(matchId) ?? [];
+    return list
+      .filter(
+        (p) =>
+          p.innings === innings &&
+          p.overNumber === overNumber &&
+          p.pointsAwarded === null
+      )
+      .map((p) => ({ ...p }));
+  }
+
+  async getPredictionsByUser(
+    matchId: string,
+    userId: string
+  ): Promise<Prediction[]> {
+    const list = this.predictionsByMatch.get(matchId) ?? [];
+    return list.filter((p) => p.userId === userId).map((p) => ({ ...p }));
+  }
+
+  async setPredictionPoints(predictionId: string, points: number): Promise<void> {
+    for (const list of this.predictionsByMatch.values()) {
+      const found = list.find((p) => p.id === predictionId);
+      if (found) {
+        found.pointsAwarded = points;
+        return;
+      }
+    }
+  }
+
+  async getLeaderboard(matchId: string): Promise<LeaderboardEntry[]> {
+    const list = this.predictionsByMatch.get(matchId) ?? [];
+    const byUser = new Map<
+      string,
+      Omit<LeaderboardEntry, "rank">
+    >();
+
+    for (const p of list) {
+      let entry = byUser.get(p.userId);
+      if (!entry) {
+        const user = this.usersById.get(p.userId);
+        entry = {
+          userId: p.userId,
+          userName: user?.name ?? "Fan",
+          points: 0,
+          correctPredictions: 0,
+          adjacentPredictions: 0,
+          totalPredictions: 0,
+        };
+        byUser.set(p.userId, entry);
+      }
+      entry.totalPredictions += 1;
+      if (p.pointsAwarded !== null) {
+        entry.points += p.pointsAwarded;
+        if (p.pointsAwarded === 10) entry.correctPredictions += 1;
+        else if (p.pointsAwarded === 3) entry.adjacentPredictions += 1;
+      }
+    }
+
+    return Array.from(byUser.values())
+      .sort((a, b) => {
+        if (b.points !== a.points) return b.points - a.points;
+        if (b.correctPredictions !== a.correctPredictions) {
+          return b.correctPredictions - a.correctPredictions;
+        }
+        return a.userName.localeCompare(b.userName);
+      })
+      .map((entry, idx) => ({ rank: idx + 1, ...entry }));
+  }
+
+  async createChatMessage(input: CreateChatMessageInput): Promise<ChatMessage> {
+    if (!this.matchesById.has(input.matchId)) {
+      throw new Error(`Match not found: ${input.matchId}`);
+    }
+    const msg: ChatMessage = {
+      ...input,
+      createdAt: new Date().toISOString(),
+    };
+    const list = this.chatByMatch.get(input.matchId) ?? [];
+    list.push(msg);
+    // Keep last 500 messages in memory per match
+    if (list.length > 500) {
+      list.splice(0, list.length - 500);
+    }
+    this.chatByMatch.set(input.matchId, list);
+    return { ...msg };
+  }
+
+  async listChatMessages(matchId: string, limit = 50): Promise<ChatMessage[]> {
+    const list = this.chatByMatch.get(matchId) ?? [];
+    const safeLimit = Math.max(1, Math.min(200, limit));
+    return list.slice(-safeLimit).map((m) => ({ ...m }));
+  }
+
+  async saveInningsSummary(summary: InningsSummary): Promise<InningsSummary> {
+    let byInn = this.summariesByMatch.get(summary.matchId);
+    if (!byInn) {
+      byInn = new Map();
+      this.summariesByMatch.set(summary.matchId, byInn);
+    }
+    const copy: InningsSummary = {
+      ...summary,
+      highlights: [...summary.highlights],
+    };
+    byInn.set(summary.innings, copy);
+    return copy;
+  }
+
+  async getInningsSummaries(matchId: string): Promise<InningsSummary[]> {
+    const byInn = this.summariesByMatch.get(matchId);
+    if (!byInn) return [];
+    return Array.from(byInn.values())
+      .sort((a, b) => a.innings - b.innings)
+      .map((s) => ({ ...s, highlights: [...s.highlights] }));
   }
 }

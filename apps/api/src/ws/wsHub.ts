@@ -80,6 +80,65 @@ export class WsHub {
     );
 
     this.unsubscribers.push(
+      options.eventBus.onCommentary(({ matchId, seq, commentary }) => {
+        void this.pubsub
+          .publish({
+            type: "commentary",
+            matchId,
+            seq,
+            commentary,
+          })
+          .catch((err) => {
+            console.error("[ws] Failed to publish commentary event:", err);
+          });
+      })
+    );
+
+    this.unsubscribers.push(
+      options.eventBus.onChat(({ matchId, message }) => {
+        void this.pubsub
+          .publish({
+            type: "chat",
+            matchId,
+            message,
+          })
+          .catch((err) => {
+            console.error("[ws] Failed to publish chat event:", err);
+          });
+      })
+    );
+
+    this.unsubscribers.push(
+      options.eventBus.onLeaderboard(({ matchId, innings, over, leaderboard }) => {
+        void this.pubsub
+          .publish({
+            type: "leaderboard",
+            matchId,
+            innings,
+            over,
+            leaderboard,
+          })
+          .catch((err) => {
+            console.error("[ws] Failed to publish leaderboard event:", err);
+          });
+      })
+    );
+
+    this.unsubscribers.push(
+      options.eventBus.onInningsSummary(({ matchId, summary }) => {
+        void this.pubsub
+          .publish({
+            type: "innings_summary",
+            matchId,
+            summary,
+          })
+          .catch((err) => {
+            console.error("[ws] Failed to publish innings summary event:", err);
+          });
+      })
+    );
+
+    this.unsubscribers.push(
       this.pubsub.subscribe((message) => {
         this.broadcastToRoom(message);
       })
@@ -293,6 +352,10 @@ export class WsHub {
         client.lastSentSeq = 0;
       }
       return ok;
+    }
+
+    if (message.type !== "ball") {
+      return this.sendJson(client.ws, serialized);
     }
 
     if (message.seq <= client.lastSentSeq) {

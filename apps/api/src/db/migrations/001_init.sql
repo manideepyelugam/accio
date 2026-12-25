@@ -69,3 +69,11 @@ CREATE TABLE IF NOT EXISTS chat_messages (
 );
 
 CREATE INDEX IF NOT EXISTS idx_chat_match_created ON chat_messages (match_id, created_at DESC);
+
+CREATE TABLE IF NOT EXISTS innings_summaries (
+  match_id TEXT NOT NULL REFERENCES matches(id) ON DELETE CASCADE,
+  innings INTEGER NOT NULL CHECK (innings IN (1, 2)),
+  highlights JSONB NOT NULL,
+  generated_at TIMESTAMPTZ NOT NULL DEFAULT NOW(),
+  PRIMARY KEY (match_id, innings)
+);

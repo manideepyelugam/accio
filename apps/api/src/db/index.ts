@@ -3,8 +3,16 @@ import { MemoryStore } from "./memoryStore.js";
 import { PostgresStore } from "./postgresStore.js";
 import type { Store } from "./store.js";
 
-export type { Store, UserRecord, CreateUserInput, UpsertMatchInput, AppendBallInput } from "./store.js";
-export { DuplicateEmailError } from "./store.js";
+export type {
+  Store,
+  UserRecord,
+  CreateUserInput,
+  UpsertMatchInput,
+  AppendBallInput,
+  CreatePredictionInput,
+  CreateChatMessageInput,
+} from "./store.js";
+export { DuplicateEmailError, DuplicatePredictionError } from "./store.js";
 
 export function createStore(config: AppConfig): Store {
   if (config.resolvedDbDriver === "postgres") {

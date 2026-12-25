@@ -1,7 +1,20 @@
-import type { BallWsMessage, MatchResetWsMessage } from "@krikbuzz/shared";
+import type {
+  BallWsMessage,
+  ChatWsMessage,
+  CommentaryWsMessage,
+  InningsSummaryWsMessage,
+  LeaderboardWsMessage,
+  MatchResetWsMessage,
+} from "@krikbuzz/shared";
 import { Redis } from "ioredis";
 
-export type MatchBroadcastMessage = BallWsMessage | MatchResetWsMessage;
+export type MatchBroadcastMessage =
+  | BallWsMessage
+  | MatchResetWsMessage
+  | CommentaryWsMessage
+  | ChatWsMessage
+  | LeaderboardWsMessage
+  | InningsSummaryWsMessage;
 
 export interface MatchPubSub {
   publish(message: MatchBroadcastMessage): Promise<void>;

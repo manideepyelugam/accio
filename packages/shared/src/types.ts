@@ -121,4 +121,21 @@ export interface BallWsMessage {
   scoreboard: Scoreboard;
 }
 
+export interface MatchResetWsMessage {
+  type: "reset";
+  matchId: string;
+  match: Match;
+  scoreboard: Scoreboard;
+}
+
+export interface PongWsMessage {
+  type: "pong";
+  ts: number;
+}
+
+export type WsServerMessage =
+  | BallWsMessage
+  | MatchResetWsMessage
+  | PongWsMessage;
+
 export type PredictionBucket = "0-5" | "6-10" | "11+";

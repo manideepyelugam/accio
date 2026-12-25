@@ -17,6 +17,7 @@ async function createAiTestHarness(llmClient?: LlmClient, oversLimit = 1) {
     ADMIN_PASSWORD: "AdminPassword123!",
     ENABLE_DEMO_SIMULATOR: "false",
     DEMO_OVERS_LIMIT: String(oversLimit),
+    GEMINI_API_KEY: "",
   });
   const store = new MemoryStore();
   await store.init();

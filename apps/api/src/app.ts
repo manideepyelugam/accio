@@ -1,3 +1,6 @@
+import fs from "node:fs";
+import path from "node:path";
+import { fileURLToPath } from "node:url";
 import cors from "cors";
 import express, { type Express, type NextFunction, type Request, type Response } from "express";
 import { AiService } from "./ai/aiService.js";
@@ -107,9 +110,24 @@ export function createApp(deps: AppDependencies): {
     })
   );
 
-  app.use((_req, res) => {
+  app.use("/api", (_req, res) => {
     res.status(404).json({ error: "Not found" });
   });
+
+  // Serve built React PWA from the same origin when apps/web/dist exists.
+  const currentDir = path.dirname(fileURLToPath(import.meta.url));
+  const webDistDir = path.resolve(currentDir, "../../web/dist");
+  const webIndexHtml = path.join(webDistDir, "index.html");
+  if (fs.existsSync(webIndexHtml)) {
+    app.use(express.static(webDistDir));
+    app.get("*", (_req, res) => {
+      res.sendFile(webIndexHtml);
+    });
+  } else {
+    app.use((_req, res) => {
+      res.status(404).json({ error: "Not found" });
+    });
+  }
 
   app.use((err: unknown, _req: Request, res: Response, _next: NextFunction) => {
     console.error("[api] Unhandled error:", err);

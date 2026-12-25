@@ -1,0 +1,40 @@
+# Render Blueprint for single-origin deployment (React PWA + Express API + /ws WebSocket hub)
+# No secrets are stored here. Set DATABASE_URL, ADMIN_PASSWORD, and optional REDIS_URL / GEMINI_API_KEY
+# in the Render dashboard.
+services:
+  - type: web
+    name: krikbuzz-live
+    runtime: node
+    plan: free
+    buildCommand: npm install && npm run build
+    startCommand: npm run start --workspace=@krikbuzz/api
+    healthCheckPath: /api/health
+    envVars:
+      - key: NODE_ENV
+        value: production
+      - key: DB_DRIVER
+        value: memory
+      - key: DATABASE_URL
+        sync: false
+      - key: REDIS_URL
+        sync: false
+      - key: JWT_SECRET
+        generateValue: true
+      - key: JWT_EXPIRES_IN
+        value: 7d
+      - key: ADMIN_EMAIL
+        value: admin@krikbuzz.local
+      - key: ADMIN_PASSWORD
+        sync: false
+      - key: ADMIN_NAME
+        value: Match Admin
+      - key: ENABLE_DEMO_SIMULATOR
+        value: "true"
+      - key: SIMULATOR_INTERVAL_MS
+        value: "2500"
+      - key: DEMO_OVERS_LIMIT
+        value: "5"
+      - key: GEMINI_API_KEY
+        sync: false
+      - key: CORS_ORIGIN
+        value: "*"
